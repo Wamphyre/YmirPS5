@@ -13,7 +13,7 @@ namespace ps5 {
 inline constexpr unsigned kMenuWidth = 1920;
 inline constexpr unsigned kMenuHeight = 1080;
 inline constexpr size_t kMenuVisibleRows = 7;
-inline constexpr size_t kLibraryColumns = 4;
+inline constexpr size_t kLibraryColumns = 3;
 inline constexpr size_t kLibraryPageSize = kLibraryColumns * 2;
 
 struct CoverImage;
@@ -69,6 +69,7 @@ private:
     std::unique_ptr<Font> m_title;
     std::unique_ptr<Font> m_body;
     std::unique_ptr<Font> m_small;
+    std::unique_ptr<Font> m_cardTitle;
 };
 
 } // namespace ps5

@@ -99,6 +99,28 @@ struct MenuCanvas::Font {
         }
     }
 
+    const Glyph &GlyphFor(uint32_t code) const {
+        return glyphs[code >= 32 && code < glyphs.size() ? code : '?'];
+    }
+
+    size_t TitleBreak(std::string_view text, int maxWidth) const {
+        const int limit = ToPixel(maxWidth);
+        int width = 0;
+        size_t lastSpace = 0;
+        for (size_t offset = 0; offset < text.size();) {
+            const size_t start = offset;
+            const uint32_t code = NextCodePoint(text, offset);
+            if (code == ' ') {
+                lastSpace = start;
+            }
+            width += GlyphFor(code).advance;
+            if (width > limit) {
+                return lastSpace ? lastSpace : start;
+            }
+        }
+        return text.size();
+    }
+
     std::array<Glyph, 256> glyphs{};
 };
 
@@ -111,6 +133,7 @@ MenuCanvas::MenuCanvas()
     m_title = std::make_unique<Font>(data, 53 * kMenuScale);
     m_body = std::make_unique<Font>(data, 31 * kMenuScale);
     m_small = std::make_unique<Font>(data, 22 * kMenuScale);
+    m_cardTitle = std::make_unique<Font>(data, 27 * kMenuScale);
 
     for (unsigned y = 0; y < kMenuHeight; ++y) {
         for (unsigned x = 0; x < kMenuWidth; ++x) {
@@ -273,12 +296,9 @@ int MenuCanvas::Text(int x, int baseline, std::string_view text, const Font &fon
     x = ToPixel(x);
     baseline = ToPixel(baseline);
     maxWidth = end - x;
-    const auto glyphFor = [&](uint32_t code) -> const Font::Glyph & {
-        return font.glyphs[code >= 32 && code < font.glyphs.size() ? code : '?'];
-    };
     int width = 0;
     for (size_t offset = 0; offset < text.size() && width <= maxWidth;) {
-        width += glyphFor(NextCodePoint(text, offset)).advance;
+        width += font.GlyphFor(NextCodePoint(text, offset)).advance;
     }
     if (centered) {
         x += std::max(0, maxWidth - width) / 2;
@@ -309,7 +329,7 @@ int MenuCanvas::Text(int x, int baseline, std::string_view text, const Font &fon
     const bool truncate = width > maxWidth;
     const int cutoff = end - (truncate ? dot.advance * 3 : 0);
     for (size_t offset = 0; offset < text.size();) {
-        const auto &glyph = glyphFor(NextCodePoint(text, offset));
+        const auto &glyph = font.GlyphFor(NextCodePoint(text, offset));
         if (x + glyph.advance > cutoff) {
             break;
         }
@@ -413,27 +433,32 @@ void MenuCanvas::BlitRGB(const uint8_t *pixels, int width, int height, int x, in
 void MenuCanvas::DrawLibrary(std::string_view detail, std::span<const MenuRow> cards, size_t selected,
                              std::span<const CoverImage> covers, std::string_view status, bool biosPresent,
                              std::span<const MenuHint> hints) {
-    DrawChrome("Game library", detail, status, biosPresent, hints);
+    DrawChrome("Game library", detail, "", biosPresent, hints);
+    if (!status.empty()) {
+        Text(402, 629, status, *m_small, kAmber, 710);
+    }
     if (cards.empty()) {
         Text(402, 215, "No game images found", *m_body, kDetail, 760);
         return;
     }
 
-    constexpr int width = 190;
-    constexpr int height = 182;
-    constexpr int gap = 13;
+    constexpr int width = 256;
+    constexpr int height = 214;
+    constexpr int gap = 16;
+    constexpr int titleInset = 13;
+    constexpr int titleWidth = width - 2 * titleInset;
     selected = std::min(selected, cards.size() - 1);
     const size_t first = selected / kLibraryPageSize * kLibraryPageSize;
     for (size_t cell = 0; cell < std::min(kLibraryPageSize, cards.size() - first); ++cell) {
         const size_t index = first + cell;
         const auto &card = cards[index];
         const int x = 400 + int(cell % kLibraryColumns) * (width + gap);
-        const int y = 174 + int(cell / kLibraryColumns) * (height + gap);
+        const int y = 166 + int(cell / kLibraryColumns) * (height + gap);
         const bool focused = index == selected;
         RoundedRect(x, y, width, height, 12, focused ? kAccent : kBorder);
         RoundedRect(x + 1, y + 1, width - 2, height - 2, 11, focused ? kSelection : kRow);
 
-        constexpr int artHeight = 129;
+        constexpr int artHeight = 151;
         RoundedRect(x + 7, y + 7, width - 14, artHeight, 7, kPanel);
         std::string_view label = card.label;
         if (cell < covers.size() && !covers[cell].rgb.empty()) {
@@ -443,16 +468,31 @@ void MenuCanvas::DrawLibrary(std::string_view detail, std::span<const MenuRow> c
                 label = cover.title;
             }
         } else {
-            RoundedRect(x + width / 2 - 22, y + 51, 44, 41, 12, kRow);
-            Icon(card.icon, x + width / 2, y + 71, focused ? kAccent : kDetail);
+            RoundedRect(x + width / 2 - 22, y + 62, 44, 41, 12, kRow);
+            Icon(card.icon, x + width / 2, y + 82, focused ? kAccent : kDetail);
         }
-        Text(x + 12, y + 158, label, *m_small, kText, width - 24);
-        Text(x + 12, y + 176, card.value, *m_small, kDetail, width - 24);
+        const auto wrapTitle = [&](const Font &font) {
+            const size_t split = font.TitleBreak(label, titleWidth);
+            const size_t start = label.find_first_not_of(' ', split);
+            return std::array{label.substr(0, split), start == label.npos ? std::string_view{} : label.substr(start)};
+        };
+        const auto *font = m_cardTitle.get();
+        auto lines = wrapTitle(*font);
+        if (font->TitleBreak(lines[1], titleWidth) < lines[1].size()) {
+            font = m_small.get();
+            lines = wrapTitle(*font);
+        }
+        Text(x + titleInset, y + 183, lines[0], *font, kText, titleWidth);
+        Text(x + titleInset, y + 205, lines[1], *font, kText, titleWidth);
+        if (focused && status.empty()) {
+            const char *separator = card.value.starts_with('.') ? "" : "  ";
+            Text(402, 629, card.label + separator + card.value, *m_small, kDetail, 710);
+        }
     }
     if (cards.size() > kLibraryPageSize) {
         const auto page = std::to_string(first / kLibraryPageSize + 1) + " / " +
                           std::to_string((cards.size() + kLibraryPageSize - 1) / kLibraryPageSize);
-        Text(1130, 615, page, *m_small, kDetail, 70);
+        Text(1130, 629, page, *m_small, kDetail, 70);
     }
 }
 

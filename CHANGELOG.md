@@ -1,5 +1,11 @@
 # Ymir changelog
 
+## YmirPS5 0.7.5
+
+- Redesigned the disc image library as a six-game grid with larger cover art, two-line titles, and the selected filename below the grid.
+- Updated VDP1 drawing timings to fix missing graphics in the final boss fight in *Astal* and slowdowns in the Aborigine Forest in *Shining the Holy Ark*.
+- Corrected VDP2 blanking status reads to fix a freeze before FMVs in *Clockwork Knight 2*.
+
 ## YmirPS5 0.7.4
 
 - Added menu icons for **RAM cartridge** and **Cheats**.
