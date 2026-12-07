@@ -1955,7 +1955,7 @@ void CDBlock::CmdInitializeCDSystem() {
 
     const uint8 statusCode = GetStatusCode();
     if (statusCode != kStatusCodeOpen && statusCode != kStatusCodeNoDisc) {
-        // TODO: switch to Busy for a bit before NoDisc/Pause
+        m_busyDelay = 3;
         if (m_cdif.HasDisc()) {
             m_status.statusCode = kStatusCodePause;
         } else {
@@ -2022,7 +2022,11 @@ void CDBlock::CmdOpenTray() {
     // <blank>
     // <blank>
 
+    const bool wasOpen = IsTrayOpen();
     OpenTray();
+    if (!wasOpen) {
+        m_cbGuestTrayOpen();
+    }
 
     // Output structure: standard CD status data
     ReportCDStatus();
@@ -2042,10 +2046,6 @@ void CDBlock::CmdEndDataTransfer() {
     const uint32 transferCount = m_xferCount;
 
     EndTransfer();
-
-    if (m_busyDelay == 0) {
-        m_busyDelay = 1;
-    }
 
     // Output structure:
     // status code      transferred word count bits 23-16
@@ -2076,6 +2076,7 @@ void CDBlock::CmdPlayDisc() {
 
     // Output structure: standard CD status data
     if (SetupGenericPlayback(startParam, endParam, repeatParam)) {
+        m_busyDelay = 3;
         ReportCDStatus();
     } else {
         ReportCDStatus(kStatusReject);

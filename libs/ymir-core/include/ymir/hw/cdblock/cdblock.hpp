@@ -51,6 +51,9 @@ public:
     void OpenTray();
     void CloseTray();
     [[nodiscard]] bool IsTrayOpen() const;
+    void SetGuestTrayOpenCallback(util::OptionalCallback<void()> callback) {
+        m_cbGuestTrayOpen = callback;
+    }
 
     // -------------------------------------------------------------------------
     // Save states
@@ -62,6 +65,7 @@ public:
 private:
     CBTriggerExternalInterrupt0 m_cbTriggerExternalInterrupt0;
     CBCDDASector m_cbCDDASector;
+    util::OptionalCallback<void()> m_cbGuestTrayOpen;
 
     core::Scheduler &m_scheduler;
     core::EventID m_driveStateUpdateEvent;

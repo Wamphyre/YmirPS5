@@ -25,7 +25,9 @@
 #include <functional>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string_view>
+#include <utility>
 
 extern "C" int sceSystemServiceHideSplashScreen();
 extern "C" int sceSystemServiceLoadExec(const char *path, const char **arguments);
@@ -105,12 +107,22 @@ Button MapButtons(uint32_t buttons) {
     return report;
 }
 
+bool LoadDiscImage(const fs::path &path, ymir::media::Disc &disc) {
+    try {
+        return ymir::media::LoadDisc(path, disc, false, [](auto, const std::string &) {});
+    } catch (const fs::filesystem_error &) {
+        return false;
+    }
+}
+
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
-enum class Page { Home, Game, Images, Cartridge, Cheats, Video, Audio, Saves, Slots, Slot, Memory, Confirm, Controls };
+enum class Page {
+    Home, Game, Images, Discs, Cartridge, Cheats, Video, Audio, Saves, Slots, Slot, Memory, Confirm, Controls
+};
 enum class HomeOption { BootUSB, Library, BootBIOS, Cartridge, Video, Audio, Saves, Exit };
-enum class GameOption { Resume, Close, Restart, Cheats, Cartridge, Save, Load, Exit, Video, Audio, Saves };
+enum class GameOption { Resume, Close, Restart, Cheats, Cartridge, Save, Load, Exit, Video, Audio, Saves, Discs };
 enum class StateAction { Manage, Save, Load };
 
 constexpr std::array kResolutionLabels{"1080p", "1440p", "4K (2160p)", "Native"};
@@ -172,8 +184,10 @@ public:
 private:
     bool EnsureBIOS();
     void BootBIOS();
-    bool Boot(std::string_view source);
+    bool Boot(const fs::path &source);
     void FinishBoot(std::string game);
+    bool QueueDiscChange(size_t index);
+    void UpdateDiscChange();
     void CloseGame();
     void Resume();
     void OpenMenu();
@@ -202,11 +216,21 @@ private:
     ps5::CartridgeMode m_cartridgeMode;
     ps5::MenuCanvas m_menu;
     ps5::Video m_video;
-    ps5::Pad m_pad;
+    ps5::Pads m_pads;
     ps5::Audio m_audio;
-    uint32_t m_saturnButtons = 0;
+    std::array<uint32_t, 2> m_saturnButtons{};
     std::unique_ptr<ymir::Saturn> m_saturn;
     ps5::Cheats m_cheats;
+    std::vector<fs::path> m_playlist;
+    size_t m_currentDisc = 0;
+    bool m_autoDiscSwap = false;
+    bool m_guestOpenedTray = false;
+    struct DiscChange {
+        ymir::media::Disc image;
+        size_t index;
+        unsigned openFrames;
+    };
+    std::optional<DiscChange> m_discChange;
     std::future<std::string> m_usbMount;
     Clock::time_point m_usbStarted{};
     bool m_usbFrameShown = false;
@@ -273,7 +297,7 @@ bool Frontend::EnsureBIOS() {
     return true;
 }
 
-bool Frontend::Boot(std::string_view source) {
+bool Frontend::Boot(const fs::path &source) {
     if (!EnsureBIOS()) {
         return false;
     }
@@ -285,14 +309,71 @@ bool Frontend::Boot(std::string_view source) {
         return true;
     }
 
+    std::vector<fs::path> playlist;
+    if (ps5::IsDiscPlaylist(source)) {
+        std::string error;
+        playlist = ps5::ReadDiscPlaylist(source, error);
+        if (playlist.empty()) {
+            Status(std::move(error));
+            return false;
+        }
+    }
+    const auto &image = playlist.empty() ? source : playlist.front();
     ymir::media::Disc disc;
-    if (!ymir::media::LoadDisc(fs::path(source), disc, false, [](auto, const std::string &) {})) {
+    if (!LoadDiscImage(image, disc)) {
         Status("Could not open the disc image. Check its format and companion files.");
         return false;
     }
+    m_playlist = std::move(playlist);
+    m_currentDisc = 0;
+    m_autoDiscSwap = false;
     m_saturn->LoadDisc(std::move(disc));
-    FinishBoot(fs::path(source).filename().string());
+    FinishBoot(source.filename().string());
     return true;
+}
+
+bool Frontend::QueueDiscChange(size_t index) {
+    if (m_discChange || index >= m_playlist.size() || index == m_currentDisc) {
+        return false;
+    }
+    ymir::media::Disc disc;
+    if (!LoadDiscImage(m_playlist[index], disc)) {
+        Status("Could not open disc " + std::to_string(index + 1) + ". Check the image and its companion files.");
+        return false;
+    }
+
+    // Let the running game observe an open lid before the new image is inserted.
+    constexpr unsigned trayOpenFrames = 20;
+    if (!m_saturn->IsTrayOpen()) {
+        m_saturn->OpenTray();
+    }
+    m_discChange.emplace(DiscChange{std::move(disc), index, trayOpenFrames});
+    return true;
+}
+
+void Frontend::UpdateDiscChange() {
+    const bool guestOpenedTray = std::exchange(m_guestOpenedTray, false);
+    if (m_discChange) {
+        if (--m_discChange->openFrames == 0) {
+            m_saturn->EjectDisc();
+            m_saturn->LoadDisc(std::move(m_discChange->image));
+            if (m_saturn->IsTrayOpen()) {
+                m_saturn->CloseTray();
+            }
+            m_currentDisc = m_discChange->index;
+            m_discChange.reset();
+            PollMedia();
+        }
+    } else if (guestOpenedTray && m_autoDiscSwap && m_currentDisc + 1 < m_playlist.size()) {
+        if (!QueueDiscChange(m_currentDisc + 1)) {
+            m_autoDiscSwap = false;
+            m_saturn->CloseTray();
+            const auto error = m_status;
+            OpenMenu();
+            SetPage(Page::Discs);
+            Status(error);
+        }
+    }
 }
 
 void Frontend::BootBIOS() {
@@ -304,6 +385,8 @@ void Frontend::BootBIOS() {
 }
 
 void Frontend::FinishBoot(std::string game) {
+    m_discChange.reset();
+    m_guestOpenedTray = false;
     m_game = std::move(game);
     InsertBootCartridge();
     m_saturn->Reset(true);
@@ -315,6 +398,11 @@ void Frontend::FinishBoot(std::string game) {
 }
 
 void Frontend::CloseGame() {
+    m_discChange.reset();
+    m_guestOpenedTray = false;
+    m_playlist.clear();
+    m_currentDisc = 0;
+    m_autoDiscSwap = false;
     m_saturn->EjectDisc();
     m_saturn->RemoveCartridge();
     m_cheats.UpdateDisc(*m_saturn);
@@ -334,7 +422,7 @@ void Frontend::Resume() {
 
 void Frontend::OpenMenu() {
     m_audio.Clear();
-    m_saturnButtons = 0;
+    m_saturnButtons.fill(0);
     m_menuOpen = true;
     SetPage(m_started ? Page::Game : Page::Home);
 }
@@ -396,7 +484,7 @@ void Frontend::BuildRows() {
         m_title = "Home";
         m_detail = "Choose a disc or start the Saturn BIOS.";
         m_rows = {{"Boot USB disc", "Optical drive", true, MenuIcon::Disc},
-                  {"Game library", "CHD, CUE, CCD, MDS, ISO", true, MenuIcon::Folder},
+                  {"Game library", "CHD, CUE, CCD, MDS, ISO, M3U", true, MenuIcon::Folder},
                   {"Boot Saturn BIOS", "Without a disc", true, MenuIcon::Play},
                   {"RAM cartridge", kCartridgeLabels[size_t(m_cartridgeMode)], true, MenuIcon::Cartridge},
                   {"Video settings", VideoProfile(m_settings), true, MenuIcon::Video},
@@ -426,6 +514,22 @@ void Frontend::BuildRows() {
                   {"Video settings", VideoProfile(m_settings), true, MenuIcon::Video},
                   {"Audio settings", "", true, MenuIcon::Audio},
                   {"Saved games", "", true, MenuIcon::Save}};
+        if (m_playlist.size() > 1) {
+            m_rows.push_back({"Change disc", std::to_string(m_currentDisc + 1) + " / " +
+                                                 std::to_string(m_playlist.size()), true, MenuIcon::Disc});
+        }
+        break;
+    }
+    case Page::Discs: {
+        m_title = "Change disc";
+        m_detail = m_discChange ? "Disc change in progress. Resume to finish." : m_game;
+        const bool hasNext = m_currentDisc + 1 < m_playlist.size();
+        m_rows = {{"Next disc", "", !m_discChange && hasNext, MenuIcon::Disc},
+                  {"Automatic disc change", m_autoDiscSwap ? "On" : "Off", !m_discChange}};
+        for (size_t index = 0; index < m_playlist.size(); ++index) {
+            m_rows.push_back({m_playlist[index].filename().string(), index == m_currentDisc ? "Inserted" : "",
+                              !m_discChange && index != m_currentDisc, MenuIcon::Disc});
+        }
         break;
     }
     case Page::Cartridge:
@@ -643,6 +747,10 @@ void Frontend::ChangeAudio(int direction) {
 }
 
 void Frontend::SaveState() {
+    if (m_discChange) {
+        Status("Resume to finish changing discs before saving.");
+        return;
+    }
     const auto path = m_storage.StatePath(*m_saturn, m_slot);
     if (path.empty()) {
         Status("The current disc is unavailable.");
@@ -667,6 +775,8 @@ void Frontend::LoadState() {
         if (!m_storage.LoadState(*m_saturn, m_slot)) {
             return std::string("This state could not be read or is incompatible with the current disc or BIOS.");
         }
+        m_discChange.reset();
+        m_guestOpenedTray = false;
         m_video.ClearGameFrame();
         Resume();
         return std::string("State loaded.");
@@ -739,6 +849,7 @@ void Frontend::Activate(int delta) {
         case GameOption::Video: SetPage(Page::Video); break;
         case GameOption::Audio: SetPage(Page::Audio); break;
         case GameOption::Saves: SetPage(Page::Saves); break;
+        case GameOption::Discs: SetPage(Page::Discs); break;
         }
         break;
     case Page::Images:
@@ -746,7 +857,15 @@ void Frontend::Activate(int delta) {
             const auto path = m_images[m_selected].path;
             Browse(path);
         } else {
-            Boot(m_images[m_selected].path.string());
+            Boot(m_images[m_selected].path);
+        }
+        break;
+    case Page::Discs:
+        if (m_selected == 1) {
+            m_autoDiscSwap = !m_autoDiscSwap;
+            BuildRows();
+        } else if (QueueDiscChange(m_selected == 0 ? m_currentDisc + 1 : m_selected - 2)) {
+            Resume();
         }
         break;
     case Page::Video: ChangeVideo(delta); break;
@@ -952,7 +1071,7 @@ int Frontend::Run() {
     if (!m_video.Open(m_settings)) {
         return 1;
     }
-    m_pad.Open();
+    m_pads.Open();
     m_saturn->VDP.UseSoftwareRenderer();
     m_saturn->VDP.SetSoftwareRenderCallback({&m_video, [](uint32 *data, uint32 w, uint32 h, void *context) {
                                                  static_cast<ps5::Video *>(context)->CopyFrame(data, w, h);
@@ -964,11 +1083,17 @@ int Frontend::Run() {
                                           }});
     }
 
-    auto &port = m_saturn->SMPC.GetPeripheralPort1();
-    port.ConnectControlPad();
-    port.SetPeripheralReportCallback({&m_saturnButtons, [](ymir::peripheral::PeripheralReport &report, void *ctx) {
-                                          report.report.controlPad.buttons = MapButtons(*static_cast<uint32_t *>(ctx));
-                                      }});
+    auto &port1 = m_saturn->SMPC.GetPeripheralPort1();
+    auto &port2 = m_saturn->SMPC.GetPeripheralPort2();
+    port1.ConnectControlPad();
+    const auto reportPad = [](ymir::peripheral::PeripheralReport &report, void *ctx) {
+        report.report.controlPad.buttons = MapButtons(*static_cast<uint32_t *>(ctx));
+    };
+    port1.SetPeripheralReportCallback({&m_saturnButtons[0], reportPad});
+    port2.SetPeripheralReportCallback({&m_saturnButtons[1], reportPad});
+    m_saturn->CDBlock.SetGuestTrayOpenCallback({&m_guestOpenedTray, [](void *ctx) {
+                                                  *static_cast<bool *>(ctx) = true;
+                                              }});
     OpenMenu();
     Status(m_storage.SetupError());
 
@@ -976,7 +1101,8 @@ int Frontend::Run() {
     auto videoDeadline = Clock::now();
     bool menuPreviouslyOpen = m_menuOpen;
     while (m_running) {
-        const uint32_t buttons = m_pad.Read();
+        const auto pads = m_pads.Read();
+        const uint32_t buttons = pads[0].buttons;
         const uint32_t pressed = buttons & ~previousButtons;
         constexpr uint32_t gameMenuButtons = ps5::L3 | ps5::R3;
         const bool gameMenuPressed = (buttons & gameMenuButtons) == gameMenuButtons &&
@@ -1027,6 +1153,13 @@ int Frontend::Run() {
             }
         }
 
+        if (pads[1].connected != port2.GetPeripheral().IsConnected()) {
+            if (pads[1].connected) {
+                port2.ConnectControlPad();
+            } else {
+                port2.DisconnectPeripherals();
+            }
+        }
         const bool modeChanged = menuPreviouslyOpen != m_menuOpen;
         menuPreviouslyOpen = m_menuOpen;
         const double coreHz = CoreHz();
@@ -1100,7 +1233,8 @@ int Frontend::Run() {
             if (buttons == 0) {
                 m_waitForRelease = false;
             }
-            m_saturnButtons = m_waitForRelease ? 0 : buttons;
+            m_saturnButtons[0] = m_waitForRelease ? 0 : buttons;
+            m_saturnButtons[1] = pads[1].buttons;
             const auto framePeriod =
                 std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / coreHz));
             const bool due = now + 1ms >= m_emuDeadline;
@@ -1108,6 +1242,7 @@ int Frontend::Run() {
                 PollMedia();
                 m_cheats.Apply(*m_saturn);
                 m_saturn->RunFrame();
+                UpdateDiscChange();
                 m_emuDeadline += framePeriod;
                 if (now - m_emuDeadline >= framePeriod) {
                     m_emuDeadline = now + framePeriod;

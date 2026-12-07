@@ -58,7 +58,7 @@ namespace {
         while (std::getline(index, line)) {
             const fs::path game{line};
             if (game.empty() || game.is_absolute() || std::ranges::find(game, fs::path("..")) != game.end() ||
-                !IsImage(game)) {
+                (!IsImage(game) && !IsDiscPlaylist(game))) {
                 continue;
             }
             const auto relative = game.lexically_relative(relativeDirectory);
@@ -181,7 +181,7 @@ std::vector<ImageEntry> ListImages(const fs::path &path, std::error_code &error)
     for (fs::directory_iterator it(path, error); !error && it != end; it.increment(error)) {
         std::error_code typeError;
         const bool folder = it->is_directory(typeError);
-        if (folder || (IsImage(it->path()) && it->is_regular_file(typeError))) {
+        if (folder || ((IsImage(it->path()) || IsDiscPlaylist(it->path())) && it->is_regular_file(typeError))) {
             files.push_back({it->path(), folder});
         }
     }
@@ -195,6 +195,50 @@ std::vector<ImageEntry> ListImages(const fs::path &path, std::error_code &error)
         return Lower(a.path.filename().string()) < Lower(b.path.filename().string());
     });
     return files;
+}
+
+bool IsDiscPlaylist(const fs::path &path) {
+    return Lower(path.extension().string()) == ".m3u";
+}
+
+std::vector<fs::path> ReadDiscPlaylist(const fs::path &path, std::string &error) {
+    error.clear();
+    std::error_code fileError;
+    constexpr uintmax_t maxPlaylistSize = 64 * 1024;
+    if (!fs::is_regular_file(path, fileError) || fs::file_size(path, fileError) > maxPlaylistSize || fileError) {
+        error = "Could not read the M3U playlist.";
+        return {};
+    }
+
+    std::ifstream playlist(path, std::ios::binary);
+    std::vector<fs::path> discs;
+    std::string line;
+    for (size_t lineNumber = 1; std::getline(playlist, line); ++lineNumber) {
+        std::string_view entry = line;
+        if (lineNumber == 1 && entry.starts_with("\xEF\xBB\xBF")) {
+            entry.remove_prefix(3);
+        }
+        const auto first = entry.find_first_not_of(" \t\r");
+        if (first == std::string_view::npos || entry[first] == '#') {
+            continue;
+        }
+        entry = entry.substr(first, entry.find_last_not_of(" \t\r") - first + 1);
+        const fs::path image = (path.parent_path() / fs::path(entry)).lexically_normal();
+        if (entry.find('\0') != std::string_view::npos || !IsImage(image) ||
+            !fs::is_regular_file(image, fileError)) {
+            error = "Missing or unsupported image on M3U line " + std::to_string(lineNumber) + ".";
+            return {};
+        }
+        discs.push_back(image);
+    }
+    if (!playlist.eof() || playlist.bad()) {
+        error = "Could not read the M3U playlist.";
+        return {};
+    }
+    if (discs.empty()) {
+        error = "The M3U playlist is empty.";
+    }
+    return discs;
 }
 
 Storage::Storage() {

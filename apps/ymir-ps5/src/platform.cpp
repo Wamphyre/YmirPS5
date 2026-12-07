@@ -25,6 +25,7 @@ static_assert(offsetof(PadState, connected) == 76);
 extern "C" {
 int sceUserServiceInitialize(const void *params);
 int sceUserServiceGetInitialUser(int *user);
+int sceUserServiceGetLoginUserIdList(int *users);
 int sceUserServiceTerminate();
 int scePadInit();
 int scePadOpen(int user, int type, int index, const void *params);
@@ -58,30 +59,82 @@ auto MakeMenuCue(float firstHz, float secondHz, unsigned durationMs) {
 
 namespace ps5 {
 
-Pad::~Pad() {
-    if (m_handle >= 0) {
-        scePadClose(m_handle);
+Pads::~Pads() {
+    for (const int handle : m_handles) {
+        if (handle >= 0) {
+            scePadClose(handle);
+        }
     }
     if (m_userService) {
         sceUserServiceTerminate();
     }
 }
 
-bool Pad::Open() {
+void Pads::Open() {
     m_userService = sceUserServiceInitialize(nullptr) >= 0;
-    int user = -1;
-    if (sceUserServiceGetInitialUser(&user) < 0) {
-        return false;
-    }
     scePadInit();
-    m_handle = scePadOpen(user, 0, 0, nullptr);
-    return m_handle >= 0;
 }
 
-uint32_t Pad::Read() {
+void Pads::RefreshUsers() {
+    if (m_primaryUser < 0) {
+        int user = -1;
+        if (sceUserServiceGetInitialUser(&user) < 0 || user < 0) {
+            return;
+        }
+        m_primaryUser = user;
+    }
+    if (m_handles[0] < 0) {
+        m_handles[0] = scePadOpen(m_primaryUser, 0, 0, nullptr);
+    }
+
+    // User Service returns up to four local users, including signed-in guests.
+    std::array<int, 4> users{-1, -1, -1, -1};
+    if (sceUserServiceGetLoginUserIdList(users.data()) < 0) {
+        return;
+    }
+    if (m_secondaryUser >= 0 && std::ranges::find(users, m_secondaryUser) == users.end()) {
+        if (m_handles[1] >= 0) {
+            scePadClose(m_handles[1]);
+            m_handles[1] = -1;
+        }
+        m_secondaryUser = -1;
+    }
+    if (m_secondaryUser >= 0) {
+        if (m_handles[1] < 0) {
+            m_handles[1] = scePadOpen(m_secondaryUser, 0, 0, nullptr);
+        }
+        return;
+    }
+    for (const int user : users) {
+        if (user < 0 || user == m_primaryUser) {
+            continue;
+        }
+        const int handle = scePadOpen(user, 0, 0, nullptr);
+        if (handle < 0) {
+            continue;
+        }
+        PadState state{};
+        if (scePadReadState(handle, &state) >= 0 && state.connected) {
+            m_secondaryUser = user;
+            m_handles[1] = handle;
+            return;
+        }
+        scePadClose(handle);
+    }
+}
+
+static PadInput ReadPad(int &handle) {
+    if (handle < 0) {
+        return {};
+    }
     PadState state{};
-    if (m_handle < 0 || scePadReadState(m_handle, &state) < 0 || !state.connected) {
-        return 0;
+    if (scePadReadState(handle, &state) < 0) {
+        scePadClose(handle);
+        handle = -1;
+        return {};
+    }
+    if (!state.connected) {
+        return {};
     }
 
     uint32_t buttons = state.buttons;
@@ -95,7 +148,16 @@ uint32_t Pad::Read() {
     } else if (state.leftY > 192) {
         buttons |= Down;
     }
-    return buttons;
+    return {buttons, true};
+}
+
+std::array<PadInput, 2> Pads::Read() {
+    const auto now = std::chrono::steady_clock::now();
+    if (now >= m_nextRefresh) {
+        RefreshUsers();
+        m_nextRefresh = now + std::chrono::milliseconds{250};
+    }
+    return {ReadPad(m_handles[0]), ReadPad(m_handles[1])};
 }
 
 Audio::~Audio() {

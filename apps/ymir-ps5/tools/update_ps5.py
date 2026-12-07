@@ -18,7 +18,7 @@ TITLE_PATH = f"/data/homebrew/{TITLE_ID}"
 REGISTRATION = f"/user/app/{TITLE_ID}"
 SHELL_MEDIA = {"icon0.png", "param.json", "pic0.dds", "pic1.dds", "snd0.at9"}
 GAMES_DIRECTORY = "/data/YmirPS5/games"
-GAME_FORMATS = {".ccd", ".chd", ".cue", ".iso", ".mds"}
+GAME_FORMATS = {".ccd", ".chd", ".cue", ".iso", ".m3u", ".mds"}
 
 
 def package_files(package):

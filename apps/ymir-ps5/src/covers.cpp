@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "covers.hpp"
+#include "storage.hpp"
 
 #include <ymir/media/loader/loader.hpp>
 
@@ -194,7 +195,8 @@ namespace {
         }
 
         ymir::media::Disc disc;
-        if (!m_serials.empty() && ymir::media::LoadDisc(image, disc, false, [](auto, const auto &) {}) &&
+        if (!m_serials.empty() && !IsDiscPlaylist(image) &&
+            ymir::media::LoadDisc(image, disc, false, [](auto, const auto &) {}) &&
             disc.header.IsValid()) {
             if (const auto match = m_serials.find(Key(disc.header.productNumber)); match != m_serials.end()) {
                 const auto &ids = match->second;
@@ -237,7 +239,15 @@ CoverImage FindCover(const fs::path &image) {
     }
     static const Catalog catalog;
     try {
-        return catalog.Get(image);
+        auto cover = catalog.Get(image);
+        if (cover.rgb.empty() && IsDiscPlaylist(image)) {
+            std::string error;
+            const auto discs = ReadDiscPlaylist(image, error);
+            if (!discs.empty()) {
+                return FindCover(discs.front());
+            }
+        }
+        return cover;
     } catch (const std::exception &) {
         return {};
     }

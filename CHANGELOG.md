@@ -1,5 +1,12 @@
 # Ymir changelog
 
+## YmirPS5 0.7.6
+
+- Added two-player local multiplayer using a second DualSense assigned to another PS5 user or guest.
+- Added M3U playlists, in-game disc selection, and optional automatic advancement when a game issues an eject command.
+- Backported CD Block HLE, GameDB, SH-2, SMPC, SCSP, VDP1 and VDP2 fixes from Ymir nightly `0159aa26`. These address compatibility issues in titles including *Die Hard Arcade*, *Die Hard Trilogy*, *NHL 98*, *Super Tempo*, *Dark Seed II* and *Dungeons & Dragons Collection*.
+- Updated the save state format to v18 with support for loading existing v17 states.
+
 ## YmirPS5 0.7.5
 
 - Redesigned the disc image library as a six-game grid with larger cover art, two-line titles, and the selected filename below the grid.

@@ -41,6 +41,8 @@ inline constexpr char kBIOSFilename[] = "boot.bin";
 std::filesystem::path FindBIOS();
 std::vector<ImageEntry> ImageRoots();
 std::vector<ImageEntry> ListImages(const std::filesystem::path &path, std::error_code &error);
+bool IsDiscPlaylist(const std::filesystem::path &path);
+std::vector<std::filesystem::path> ReadDiscPlaylist(const std::filesystem::path &path, std::string &error);
 
 class Storage {
 public:

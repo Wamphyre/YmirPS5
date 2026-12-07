@@ -4,6 +4,7 @@
 #include "storage.hpp"
 
 #include <array>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <mutex>
@@ -88,16 +89,26 @@ enum PadButton : uint32_t {
     Touchpad = 0x00100000,
 };
 
-class Pad {
-public:
-    ~Pad();
+struct PadInput {
+    uint32_t buttons = 0;
+    bool connected = false;
+};
 
-    bool Open();
-    uint32_t Read();
+class Pads {
+public:
+    ~Pads();
+
+    void Open();
+    std::array<PadInput, 2> Read();
 
 private:
-    int m_handle = -1;
+    void RefreshUsers();
+
+    std::array<int, 2> m_handles{-1, -1};
+    int m_primaryUser = -1;
+    int m_secondaryUser = -1;
     bool m_userService = false;
+    std::chrono::steady_clock::time_point m_nextRefresh{};
 };
 
 enum class MenuSound { Navigate, Confirm, Back };
