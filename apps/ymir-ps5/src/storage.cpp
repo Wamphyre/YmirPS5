@@ -293,6 +293,41 @@ bool Storage::WriteVideoSettings(const VideoSettings &settings) const {
     });
 }
 
+ButtonMaps Storage::ReadButtonMaps() const {
+    constexpr ButtonMaps defaults{kDefaultButtons, kDefaultButtons};
+    if (m_root.empty()) {
+        return defaults;
+    }
+    std::ifstream in(m_root / "controls.cfg");
+    std::string magic;
+    if (!(in >> magic) || magic != "YMIRPS5_CONTROLS_1") {
+        return defaults;
+    }
+    ButtonMaps maps;
+    for (auto &map : maps) {
+        std::array<bool, kDefaultButtons.size()> used{};
+        for (auto &index : map) {
+            if (!(in >> index) || index >= used.size() || used[index]) {
+                return defaults;
+            }
+            used[index] = true;
+        }
+    }
+    return maps;
+}
+
+bool Storage::WriteButtonMaps(const ButtonMaps &maps) const {
+    return !m_root.empty() && WriteAtomically(m_root / "controls.cfg", [&](std::ostream &out) {
+        out << "YMIRPS5_CONTROLS_1\n";
+        for (const auto &map : maps) {
+            for (const auto index : map) {
+                out << index << ' ';
+            }
+            out << '\n';
+        }
+    });
+}
+
 AudioSettings Storage::ReadAudioSettings() const {
     if (!m_root.empty()) {
         std::ifstream in(m_root / "audio.cfg");

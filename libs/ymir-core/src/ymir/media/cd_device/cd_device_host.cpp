@@ -223,11 +223,10 @@ auto HostCDDevice::GetCachedSector(uint32 frameAddress) -> std::shared_ptr<Secto
     }
 
     // Look in prefetch cache
-    entry = m_sectorPrefetchCache.Get(frameAddress);
+    entry = m_sectorPrefetchCache.Take(frameAddress);
     if (entry != nullptr) {
         // Found it; move to main LRU cache
         m_sectorCache.Put(frameAddress, entry);
-        m_sectorPrefetchCache.Evict(frameAddress);
         EnqueueCommand(Command::WakeUp()); // unblocks the worker thread immediately
         devlog::trace<grp::cache>("{:06X} found in prefetch cache; LRU cache usage: {} of {}", frameAddress,
                                   m_sectorCache.Size(), m_sectorCache.GetCapacity());
@@ -238,9 +237,8 @@ auto HostCDDevice::GetCachedSector(uint32 frameAddress) -> std::shared_ptr<Secto
     return ExecuteInWorkerSync([&]() -> std::shared_ptr<SectorEntry> {
         // The worker may have finished prefetching this sector while the request
         // was waiting in the queue. Check again before disturbing the prefetcher.
-        if (auto prefetched = m_sectorPrefetchCache.Get(frameAddress)) {
+        if (auto prefetched = m_sectorPrefetchCache.Take(frameAddress)) {
             m_sectorCache.Put(frameAddress, prefetched);
-            m_sectorPrefetchCache.Evict(frameAddress);
             devlog::trace<grp::cache>("{:06X} found in prefetch cache after wait", frameAddress);
             return prefetched;
         }
@@ -821,10 +819,11 @@ bool HostCDDevice::HostPrefetchSectors(uint32 frameAddress, uint32 sectorCount, 
     for (uint32 i = 0; i < sectorCount; ++i) {
         const uint32 address = frameAddress + i;
         devlog::trace<grp::cache>("{:06X} prefetched, usage: {}", address, m_sectorPrefetchCache.Size());
-        auto entry = m_sectorPrefetchCache.Emplace(address);
+        auto entry = std::make_shared<SectorEntry>(address);
         const auto sector = std::span{data}.subspan(i * sectorSize, sectorSize);
         std::copy_n(sector.begin(), entry->sector.size(), entry->sector.begin());
         entry->pos = DecodePosition(address, sector);
+        m_sectorPrefetchCache.Put(std::move(entry));
     }
 
     outReadSectors = sectorCount;
@@ -913,40 +912,15 @@ void HostCDDevice::SectorPrefetchCache::Flush() {
     m_entries.clear();
 }
 
-auto HostCDDevice::SectorPrefetchCache::Get(uint32 frameAddress) -> std::shared_ptr<SectorEntry> {
-    std::unique_lock lock{m_mtx};
-
-    // Find cached item
-    auto it = m_entries.find(frameAddress);
-    if (it == m_entries.end()) {
-        // No such item
-        return nullptr;
-    }
-
-    return it->second;
+auto HostCDDevice::SectorPrefetchCache::Take(uint32 frameAddress) -> std::shared_ptr<SectorEntry> {
+    std::lock_guard lock{m_mtx};
+    auto node = m_entries.extract(frameAddress);
+    return node.empty() ? nullptr : std::move(node.mapped());
 }
 
-auto HostCDDevice::SectorPrefetchCache::Emplace(uint32 frameAddress) -> std::shared_ptr<SectorEntry> {
-    std::unique_lock lock{m_mtx};
-
-    auto entry = std::make_shared<SectorEntry>(frameAddress);
-
-    // Check for existing entry
-    auto it = m_entries.find(frameAddress);
-    if (it != m_entries.end()) {
-        // Replace it
-        it->second.swap(entry);
-        return entry;
-    }
-
-    // Add to cache
-    m_entries[frameAddress] = entry;
-    return entry;
-}
-
-bool HostCDDevice::SectorPrefetchCache::Evict(uint32 frameAddress) {
-    std::unique_lock lock{m_mtx};
-    return m_entries.erase(frameAddress) > 0;
+void HostCDDevice::SectorPrefetchCache::Put(std::shared_ptr<SectorEntry> entry) {
+    std::lock_guard lock{m_mtx};
+    m_entries.insert_or_assign(entry->frameAddress, std::move(entry));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

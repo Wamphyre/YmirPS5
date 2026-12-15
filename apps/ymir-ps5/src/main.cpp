@@ -90,18 +90,36 @@ std::string MountUSB(ymir::Saturn &saturn) {
                           : "Reader found, but no readable Saturn game disc.";
 }
 
-Button MapButtons(uint32_t buttons) {
-    static constexpr std::pair<ps5::PadButton, Button> mapping[] = {
-        {ps5::Up, Button::Up},         {ps5::Right, Button::Right}, {ps5::Down, Button::Down},
-        {ps5::Left, Button::Left},     {ps5::Cross, Button::A},     {ps5::Circle, Button::B},
-        {ps5::R1, Button::C},          {ps5::Square, Button::X},    {ps5::Triangle, Button::Y},
-        {ps5::L1, Button::Z},          {ps5::L2, Button::L},        {ps5::R2, Button::R},
-        {ps5::Options, Button::Start},
-    };
+struct Binding {
+    ps5::PadButton physical;
+    const char *name;
+    Button saturn;
+    const char *label;
+};
+
+// The order of the default pairs is part of the controls.cfg format.
+constexpr Binding kBindings[] = {
+    {ps5::Cross, "Cross", Button::A, "Saturn A"},
+    {ps5::Circle, "Circle", Button::B, "Saturn B"},
+    {ps5::R1, "R1", Button::C, "Saturn C"},
+    {ps5::Square, "Square", Button::X, "Saturn X"},
+    {ps5::Triangle, "Triangle", Button::Y, "Saturn Y"},
+    {ps5::L1, "L1", Button::Z, "Saturn Z"},
+    {ps5::L2, "L2", Button::L, "Saturn L"},
+    {ps5::R2, "R2", Button::R, "Saturn R"},
+    {ps5::Options, "Options", Button::Start, "Saturn Start"},
+};
+static_assert(std::size(kBindings) == ps5::kDefaultButtons.size());
+
+Button MapButtons(uint32_t buttons, const ps5::ButtonMap &map) {
     Button report = Button::Default;
-    for (const auto &[physical, emulated] : mapping) {
-        if ((buttons & physical) != 0) {
-            report &= ~emulated;
+    if (buttons & ps5::Up) report &= ~Button::Up;
+    if (buttons & ps5::Right) report &= ~Button::Right;
+    if (buttons & ps5::Down) report &= ~Button::Down;
+    if (buttons & ps5::Left) report &= ~Button::Left;
+    for (size_t i = 0; i < map.size(); ++i) {
+        if (buttons & kBindings[map[i]].physical) {
+            report &= ~kBindings[i].saturn;
         }
     }
     return report;
@@ -119,10 +137,10 @@ using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 
 enum class Page {
-    Home, Game, Images, Discs, Cartridge, Cheats, Video, Audio, Saves, Slots, Slot, Memory, Confirm, Controls
+    Home, Game, Images, Discs, Cartridge, Cheats, Video, Audio, Mapping, Saves, Slots, Slot, Memory, Confirm, Controls
 };
-enum class HomeOption { BootUSB, Library, BootBIOS, Cartridge, Video, Audio, Saves, Exit };
-enum class GameOption { Resume, Close, Restart, Cheats, Cartridge, Save, Load, Exit, Video, Audio, Saves, Discs };
+enum class HomeOption { BootUSB, Library, BootBIOS, Cartridge, Video, Audio, Mapping, Saves, Exit };
+enum class GameOption { Resume, Close, Restart, Cheats, Cartridge, Save, Load, Exit, Video, Audio, Mapping, Saves, Discs };
 enum class StateAction { Manage, Save, Load };
 
 constexpr std::array kResolutionLabels{"1080p", "1440p", "4K (2160p)", "Native"};
@@ -175,6 +193,7 @@ class Frontend {
 public:
     Frontend()
         : m_settings(m_storage.ReadVideoSettings())
+        , m_maps(m_storage.ReadButtonMaps())
         , m_audioSettings(m_storage.ReadAudioSettings())
         , m_cartridgeMode(m_storage.ReadCartridgeMode())
         , m_saturn(std::make_unique<ymir::Saturn>()) {}
@@ -204,6 +223,7 @@ private:
     void Browse(const fs::path &directory);
     void UpdateCovers();
     void ChangeVideo(int direction);
+    void SaveMapping();
     void ChangeAudio(int direction);
     void SaveState();
     void LoadState();
@@ -212,13 +232,16 @@ private:
 
     ps5::Storage m_storage;
     ps5::VideoSettings m_settings;
+    ps5::ButtonMaps m_maps;
+    size_t m_player = 0;
+    bool m_listening = false;
     ps5::AudioSettings m_audioSettings;
     ps5::CartridgeMode m_cartridgeMode;
     ps5::MenuCanvas m_menu;
     ps5::Video m_video;
     ps5::Pads m_pads;
     ps5::Audio m_audio;
-    std::array<uint32_t, 2> m_saturnButtons{};
+    std::array<Button, 2> m_saturnButtons{Button::Default, Button::Default};
     std::unique_ptr<ymir::Saturn> m_saturn;
     ps5::Cheats m_cheats;
     std::vector<fs::path> m_playlist;
@@ -422,7 +445,7 @@ void Frontend::Resume() {
 
 void Frontend::OpenMenu() {
     m_audio.Clear();
-    m_saturnButtons.fill(0);
+    m_saturnButtons.fill(Button::Default);
     m_menuOpen = true;
     SetPage(m_started ? Page::Game : Page::Home);
 }
@@ -489,6 +512,7 @@ void Frontend::BuildRows() {
                   {"RAM cartridge", kCartridgeLabels[size_t(m_cartridgeMode)], true, MenuIcon::Cartridge},
                   {"Video settings", VideoProfile(m_settings), true, MenuIcon::Video},
                   {"Audio settings", "", true, MenuIcon::Audio},
+                  {"Button mapping", "Player 1 / Player 2", true, MenuIcon::DPad},
                   {"Saved games", "", true, MenuIcon::Save},
                   {"Exit YmirPS5", "", true, MenuIcon::Exit}};
         break;
@@ -513,6 +537,7 @@ void Frontend::BuildRows() {
                   {"Exit YmirPS5", "Return to the PS5 home screen", true, MenuIcon::Exit},
                   {"Video settings", VideoProfile(m_settings), true, MenuIcon::Video},
                   {"Audio settings", "", true, MenuIcon::Audio},
+                  {"Button mapping", "Player 1 / Player 2", true, MenuIcon::DPad},
                   {"Saved games", "", true, MenuIcon::Save}};
         if (m_playlist.size() > 1) {
             m_rows.push_back({"Change disc", std::to_string(m_currentDisc + 1) + " / " +
@@ -629,16 +654,29 @@ void Frontend::BuildRows() {
         break;
     }
     case Page::Confirm: m_rows = {{"Cancel", ""}, {"Confirm", ""}}; break;
+    case Page::Mapping: {
+        const auto &map = m_maps[m_player];
+        m_title = "Button mapping  /  Player " + std::to_string(m_player + 1);
+        m_detail = m_listening ? "Press a button on controller 1 to swap."
+                               : "Select a Saturn button to swap its assignment.";
+        m_rows.push_back({"Controller", "Player " + std::to_string(m_player + 1), true, MenuIcon::DPad});
+        for (size_t i = 0; i < map.size(); ++i) {
+            const bool waiting = m_listening && m_selected == i + 1;
+            m_rows.push_back({kBindings[i].label, waiting ? "Press a button..." : kBindings[map[i]].name});
+        }
+        m_rows.push_back({"Restore defaults", "This player only"});
+        break;
+    }
     case Page::Controls:
         m_title = "DualSense controls";
-        m_detail = "Menu shortcuts and Saturn button mapping";
-        m_rows = {{"Accept  /  Saturn A", "", false, MenuIcon::Cross},
-                  {"Back  /  Saturn B", "", false, MenuIcon::Circle},
-                  {"Game library  /  Saturn X", "", false, MenuIcon::Square},
-                  {"Controls  /  Saturn Y", "", false, MenuIcon::Triangle},
+        m_detail = "Change Saturn controls in Button mapping.";
+        m_rows = {{"Accept", "", false, MenuIcon::Cross},
+                  {"Back", "", false, MenuIcon::Circle},
+                  {"Game library", "", false, MenuIcon::Square},
+                  {"Controls", "", false, MenuIcon::Triangle},
                   {"Move  /  Saturn D-pad", "D-pad or left stick", false, MenuIcon::DPad},
-                  {"Page  /  Saturn Z and C", "L1 and R1", false},
-                  {"Saturn L, R and Start", "L2, R2 and Options", false}};
+                  {"Change page", "L1 and R1", false},
+                  {"Game menu", "Touchpad or L3 + R3", false}};
         break;
     }
     if (!m_rows.empty()) {
@@ -746,6 +784,12 @@ void Frontend::ChangeAudio(int direction) {
     Status(saved ? "" : "Settings applied for this session. Could not save them to storage.");
 }
 
+void Frontend::SaveMapping() {
+    m_listening = false;
+    BuildRows();
+    Status(m_storage.WriteButtonMaps(m_maps) ? "Mapping saved." : "Mapping applied for this session only.");
+}
+
 void Frontend::SaveState() {
     if (m_discChange) {
         Status("Resume to finish changing discs before saving.");
@@ -809,6 +853,7 @@ void Frontend::Activate(int delta) {
             m_selected = size_t(m_cartridgeMode);
             break;
         case HomeOption::Video: SetPage(Page::Video); break;
+        case HomeOption::Mapping: SetPage(Page::Mapping); break;
         case HomeOption::Audio: SetPage(Page::Audio); break;
         case HomeOption::Saves: SetPage(Page::Saves); break;
         case HomeOption::Exit: m_running = false; break;
@@ -847,6 +892,7 @@ void Frontend::Activate(int delta) {
             });
             break;
         case GameOption::Video: SetPage(Page::Video); break;
+        case GameOption::Mapping: SetPage(Page::Mapping); break;
         case GameOption::Audio: SetPage(Page::Audio); break;
         case GameOption::Saves: SetPage(Page::Saves); break;
         case GameOption::Discs: SetPage(Page::Discs); break;
@@ -870,6 +916,19 @@ void Frontend::Activate(int delta) {
         break;
     case Page::Video: ChangeVideo(delta); break;
     case Page::Audio: ChangeAudio(delta); break;
+    case Page::Mapping:
+        if (m_selected == 0) {
+            m_player = 1 - m_player;
+            SetPage(Page::Mapping);
+        } else if (m_selected == m_rows.size() - 1) {
+            m_maps[m_player] = ps5::kDefaultButtons;
+            SaveMapping();
+        } else {
+            m_listening = true;
+            Status("");
+            BuildRows();
+        }
+        break;
     case Page::Cartridge: {
         m_cartridgeMode = ps5::CartridgeMode(m_selected);
         const bool saved = m_storage.WriteCartridgeMode(m_cartridgeMode);
@@ -988,6 +1047,23 @@ void Frontend::Back() {
 }
 
 void Frontend::Input(uint32_t held, uint32_t pressed) {
+    if (m_listening) {
+        if (pressed & ps5::Touchpad) {
+            m_listening = false;
+            BuildRows();
+            return;
+        }
+        for (unsigned i = 0; i < std::size(kBindings); ++i) {
+            if (pressed & kBindings[i].physical) {
+                auto &map = m_maps[m_player];
+                std::swap(map[m_selected - 1], *std::find(map.begin(), map.end(), i));
+                SaveMapping();
+                m_audio.PlayMenuSound(ps5::MenuSound::Confirm);
+                break;
+            }
+        }
+        return;
+    }
     if (pressed & (ps5::Circle | ps5::Touchpad)) {
         if (m_page != Page::Home) {
             m_audio.PlayMenuSound(ps5::MenuSound::Back);
@@ -1062,7 +1138,8 @@ void Frontend::Input(uint32_t held, uint32_t pressed) {
     }
     if (pressed & ps5::Cross) {
         Activate();
-    } else if ((m_page == Page::Video || m_page == Page::Audio) && (pressed & (ps5::Left | ps5::Right))) {
+    } else if ((m_page == Page::Video || m_page == Page::Audio || (m_page == Page::Mapping && m_selected == 0)) &&
+               (pressed & (ps5::Left | ps5::Right))) {
         Activate(pressed & ps5::Left ? -1 : 1);
     }
 }
@@ -1087,7 +1164,7 @@ int Frontend::Run() {
     auto &port2 = m_saturn->SMPC.GetPeripheralPort2();
     port1.ConnectControlPad();
     const auto reportPad = [](ymir::peripheral::PeripheralReport &report, void *ctx) {
-        report.report.controlPad.buttons = MapButtons(*static_cast<uint32_t *>(ctx));
+        report.report.controlPad.buttons = *static_cast<Button *>(ctx);
     };
     port1.SetPeripheralReportCallback({&m_saturnButtons[0], reportPad});
     port2.SetPeripheralReportCallback({&m_saturnButtons[1], reportPad});
@@ -1206,6 +1283,9 @@ int Frontend::Run() {
                         hints.push_back({MenuIcon::None, "L1 / R1  Page"});
                     }
                 }
+                if (m_listening) {
+                    hints = {{MenuIcon::None, "Touchpad  Cancel"}};
+                }
                 const bool biosPresent = m_hasBIOS || !ps5::FindBIOS().empty();
                 if (m_page == Page::Images) {
                     std::span<const ps5::CoverImage> covers;
@@ -1233,14 +1313,14 @@ int Frontend::Run() {
             if (buttons == 0) {
                 m_waitForRelease = false;
             }
-            m_saturnButtons[0] = m_waitForRelease ? 0 : buttons;
-            m_saturnButtons[1] = pads[1].buttons;
             const auto framePeriod =
                 std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(1 / coreHz));
             const bool due = now + 1ms >= m_emuDeadline;
             if (due) {
                 PollMedia();
                 m_cheats.Apply(*m_saturn);
+                m_saturnButtons[0] = MapButtons(m_waitForRelease ? 0 : buttons, m_maps[0]);
+                m_saturnButtons[1] = MapButtons(pads[1].buttons, m_maps[1]);
                 m_saturn->RunFrame();
                 UpdateDiscChange();
                 m_emuDeadline += framePeriod;

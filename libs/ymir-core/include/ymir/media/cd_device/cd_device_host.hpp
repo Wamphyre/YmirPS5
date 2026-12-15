@@ -154,20 +154,11 @@ private:
         /// @brief Flushes all entries in the cache.
         void Flush();
 
-        /// @brief Retrieves an entry from the cache.
-        /// @param[in] frameAddress the frame address of the entry
-        /// @return a shared pointer to the entry. `nullptr` if no such entry exists
-        std::shared_ptr<SectorEntry> Get(uint32 frameAddress);
+        /// Remove and return a prefetched sector in one critical section.
+        std::shared_ptr<SectorEntry> Take(uint32 frameAddress);
 
-        /// @brief Creates and returns an entry in the cache.
-        /// @param[in] frameAddress the frame address of the entry
-        /// @return a shared pointer to the entry. Replaces existing entries with a blank value.
-        std::shared_ptr<SectorEntry> Emplace(uint32 frameAddress);
-
-        /// @brief Evicts (removes) an entry from the cache.
-        /// @param[in] frameAddress the frame address of the entry
-        /// @return `true` if the entry was removed, `false` if it did not exist
-        bool Evict(uint32 frameAddress);
+        /// Publish only fully decoded entries to the emulation thread.
+        void Put(std::shared_ptr<SectorEntry> entry);
 
     private:
         mutable std::mutex m_mtx;

@@ -1,5 +1,11 @@
 # Ymir changelog
 
+## YmirPS5 0.7.7
+
+- Added **Button mapping** to Home and the game menu. Each player can swap Saturn face buttons, shoulder buttons and Start independently. Mappings persist in `controls.cfg`.
+- Fixed a race in physical CD prefetching that could expose incomplete sectors. Reading and removing a prefetched sector now takes a single lock.
+- Backported [Ymir nightly 5f924b69](https://github.com/ymir-emu/Ymir/compare/0159aa26...5f924b69) fixes for VDP1 clipping, degenerate quads, rotated mesh transparency, SH-2 bus timing and missing menu text in *NBA Jam Tournament Edition*.
+
 ## YmirPS5 0.7.6
 
 - Added two-player local multiplayer using a second DualSense assigned to another PS5 user or guest.

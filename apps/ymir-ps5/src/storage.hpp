@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -17,6 +18,11 @@ namespace ps5 {
 enum class Aspect { FourThree, SixteenNine, SixteenTen, Source, Count };
 enum class Resolution { HD, QHD, UHD, Native, Count };
 enum class CartridgeMode { Automatic, None, RAM1MiB, RAM4MiB, Count };
+
+// DualSense indices for Saturn A, B, C, X, Y, Z, L, R and Start, in that order.
+using ButtonMap = std::array<unsigned, 9>;
+inline constexpr ButtonMap kDefaultButtons{0, 1, 2, 3, 4, 5, 6, 7, 8};
+using ButtonMaps = std::array<ButtonMap, 2>;
 
 struct VideoSettings {
     Resolution resolution = Resolution::Native;
@@ -54,6 +60,8 @@ public:
 
     VideoSettings ReadVideoSettings() const;
     bool WriteVideoSettings(const VideoSettings &settings) const;
+    ButtonMaps ReadButtonMaps() const;
+    bool WriteButtonMaps(const ButtonMaps &maps) const;
     AudioSettings ReadAudioSettings() const;
     bool WriteAudioSettings(const AudioSettings &settings) const;
     CartridgeMode ReadCartridgeMode() const;
