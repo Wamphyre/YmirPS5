@@ -1,5 +1,15 @@
 # Ymir changelog
 
+## YmirPS5 0.7.8
+
+Backported emulation fixes from [Ymir rolling a60b5aa7](https://github.com/ymir-emu/Ymir/compare/5f924b69...a60b5aa7).
+
+- Removed the default 4× VDP1 cycle multiplier and the per-game slow mode. All games now use the same base drawing rate.
+- Added VDP1 stalls on VRAM writes for the pause menu in *Z* and the intro in *Tokimeki Memorial – Forever with You*.
+- Adjusted SMPC input response timing for *Primal Rage* and disabled the sound CPU during clock changes.
+- Fixed SH-2 timer resets across larger cycle steps and standardized SCSP audio on linear interpolation.
+- Identify the *Real Bout Garou Densetsu* demo by disc hash so homebrew sharing its product code no longer triggers automatic 1 MiB RAM cartridge selection.
+
 ## YmirPS5 0.7.7
 
 - Added **Button mapping** to Home and the game menu. Each player can swap Saturn face buttons, shoulder buttons and Start independently. Mappings persist in `controls.cfg`.

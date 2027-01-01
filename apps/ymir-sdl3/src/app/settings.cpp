@@ -157,17 +157,6 @@ static void Parse(toml::node_view<toml::node> &node, peripheral::PeripheralType 
     }
 }
 
-static void Parse(toml::node_view<toml::node> &node, core::config::audio::SampleInterpolationMode &value) {
-    value = core::config::audio::SampleInterpolationMode::NearestNeighbor;
-    if (auto opt = node.value<std::string>()) {
-        if (*opt == "Nearest"s) {
-            value = core::config::audio::SampleInterpolationMode::NearestNeighbor;
-        } else if (*opt == "Linear"s) {
-            value = core::config::audio::SampleInterpolationMode::Linear;
-        }
-    }
-}
-
 static void Parse(toml::node_view<toml::node> &node, Settings::Input::Mouse::CaptureMode &value) {
     value = Settings::Input::Mouse::CaptureMode::SystemCursor;
     if (auto opt = node.value<std::string>()) {
@@ -480,14 +469,6 @@ static const char *ToTOML(const peripheral::PeripheralType value) {
     case peripheral::PeripheralType::MissionStick: return "MissionStick";
     case peripheral::PeripheralType::VirtuaGun: return "VirtuaGun";
     case peripheral::PeripheralType::ShuttleMouse: return "ShuttleMouse";
-    }
-}
-
-static const char *ToTOML(const core::config::audio::SampleInterpolationMode value) {
-    switch (value) {
-    default: [[fallthrough]];
-    case core::config::audio::SampleInterpolationMode::NearestNeighbor: return "Nearest";
-    case core::config::audio::SampleInterpolationMode::Linear: return "Linear";
     }
 }
 
@@ -1143,8 +1124,6 @@ void Settings::ResetToDefaults() {
     audio.volume = 0.8;
     audio.mute = false;
 
-    audio.interpolation = config::audio::SampleInterpolationMode::Linear;
-
     audio.threadedSCSP = false;
 
     audio.stepGranularity = 0;
@@ -1180,7 +1159,6 @@ void Settings::BindConfiguration(ymir::core::Configuration &config) {
     video.swRenderer.threadedVDP2.Observe([&](auto value) { config.swRenderer.threadedVDP2 = value; });
     video.swRenderer.threadedDeinterlacer.Observe([&](auto value) { config.swRenderer.threadedDeinterlacer = value; });
 
-    audio.interpolation.Observe([&](auto value) { config.audio.interpolation = value; });
     audio.threadedSCSP.Observe([&](auto value) { config.audio.threadedSCSP = value; });
 
     cdblock.readSpeedFactor.Observe([&](auto value) { config.cdblock.readSpeedFactor = value; });
@@ -1681,7 +1659,6 @@ SettingsLoadResult Settings::Load(const std::filesystem::path &path) {
         Parse(tblAudio, "MidiOutputPortId", outputPort.id);
         Parse(tblAudio, "MidiInputPortType", inputPort.type);
         Parse(tblAudio, "MidiOutputPortType", outputPort.type);
-        Parse(tblAudio, "InterpolationMode", audio.interpolation);
         Parse(tblAudio, "ThreadedSCSP", audio.threadedSCSP);
 
         audio.stepGranularity = std::min(stepGranularity, 5u);
@@ -2085,7 +2062,6 @@ SettingsSaveResult Settings::Save() {
             {"MidiOutputPortId", audio.midiOutputPort.Get().id},
             {"MidiInputPortType", ToTOML(audio.midiInputPort.Get().type)},
             {"MidiOutputPortType", ToTOML(audio.midiOutputPort.Get().type)},
-            {"InterpolationMode", ToTOML(audio.interpolation)},
             {"ThreadedSCSP", audio.threadedSCSP.Get()},
         }}},
 

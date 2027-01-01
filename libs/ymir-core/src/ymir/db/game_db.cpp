@@ -33,19 +33,18 @@ static const std::unordered_map<std::string_view, GameInfo> kGameInfosByCode = {
     {"T-22205G",   {.flags = Cart_DRAM8Mbit}}, // NOel 3 (Japan)
     {"T-20114G",   {.flags = Cart_DRAM8Mbit}}, // Pia Carrot e Youkoso!! 2 (Japan)
     {"T-3105G",    {.flags = Cart_DRAM8Mbit}}, // Real Bout Garou Densetsu (Japan)
-    {"T-99901G",   {.flags = Cart_DRAM8Mbit}}, // Real Bout Garou Densetsu Demo (Japan)
     {"T-3119G",    {.flags = Cart_DRAM8Mbit}}, // Real Bout Garou Densetsu Special (Japan)
     {"T-3116G",    {.flags = Cart_DRAM8Mbit}}, // Samurai Spirits - Amakusa Kourin (Japan)
     {"T-3104G",    {.flags = Cart_DRAM8Mbit}}, // Samurai Spirits - Zankurou Musouken (Japan)
     {"T-16509G",   {.flags = Cart_DRAM8Mbit}}, // Super Real Mahjong P7 (Japan)
     {"T-16510G",   {.flags = Cart_DRAM8Mbit}}, // Super Real Mahjong P7 (Japan)
-    {"610636008",  {.flags = Cart_DRAM8Mbit}}, // "Tech Saturn 1997.6 (Japan)
+    {"610636008",  {.flags = Cart_DRAM8Mbit}}, // Tech Saturn 1997.6 (Japan)
     {"T-3108G",    {.flags = Cart_DRAM8Mbit}}, // The King of Fighters '96 (Japan)
     {"T-3121G",    {.flags = Cart_DRAM8Mbit}}, // The King of Fighters '97 (Japan)
     {"T-1515G",    {.flags = Cart_DRAM8Mbit | ForceSH2Cache}}, // Waku Waku 7 (Japan)
 
     // FastBusTimings and FastMC68EC000 should be removed when overall timings are improved.
-    {"T-1245G", {.flags = Cart_DRAM32Mbit | SlowVDP1}}, // Dungeons and Dragons Collection (Japan) -- occasionally glitched sprites [SlowVDP1]
+    {"T-1245G", {.flags = Cart_DRAM32Mbit}}, // Dungeons and Dragons Collection (Japan)
     {"T-1248G", {.flags = Cart_DRAM32Mbit}}, // Final Fight Revenge (Japan)
     {"T-1238G", {.flags = Cart_DRAM32Mbit}}, // Marvel Super Heroes vs. Street Fighter (Japan)
     {"T-1230G", {.flags = Cart_DRAM32Mbit}}, // Pocket Fighter (Japan)
@@ -96,15 +95,10 @@ static const std::unordered_map<std::string_view, GameInfo> kGameInfosByCode = {
 
     //{"T-7029H-50", {.flags = StallVDP1OnVRAMWrites}}, // Mega Man X3 (Europe) -- glitched sprites caused by VDP1 VRAM writes while drawing is active
     //{"T-1210G",    {.flags = StallVDP1OnVRAMWrites}}, // Rockman X3 (Japan) -- glitched sprites caused by VDP1 VRAM writes while drawing is active
+    {"T-9504G",    {.flags = StallVDP1OnVRAMWrites}}, // Tokimeki Memorial - Forever with You (Japan) -- glitched sprites caused by VDP1 VRAM writes while drawing is active
+    {"T-25412H-5", {.flags = StallVDP1OnVRAMWrites}}, // Z (Europe) -- corrupted/partially drawn pause menu sprites
 
     // These need accurate VDP1 timings
-    {"T-18003G", {.flags = SlowVDP1}}, // 3D Baseball - The Majors (Japan) -- team name plates and announcer voice lines glitch out
-    {"T-15906H", {.flags = SlowVDP1}}, // 3D Baseball (USA) -- team name plates and announcer voice lines glitch out
-    {"T-24904G", {.flags = SlowVDP1}}, // Fishing Koushien II (Japan) -- expensive FMVs due to infinite loop drawing the same sprite over and over
-    {"T-20002G", {.flags = SlowVDP1}}, // Funky Fantasy (Japan) -- expensive FMVs due to infinite loop drawing the same sprite over and over
-    {"T-9513G",  {.flags = SlowVDP1}}, // Jikkyou Oshaberi Parodius - Forever with Me (Japan) -- no boot
-    {"T-8102G",  {.flags = SlowVDP1}}, // NBA Jam Tournament Edition (Japan) -- partial text on main menu
-    {"T-8102H",  {.flags = SlowVDP1}}, // NBA Jam Tournament Edition (USA) -- partial text on main menu
     {"T-32201G", {.flags = SkipEmptyVDP1Table}}, // Sekai no Shasou kara - I Swiss-hen - Alps Tozantetsudou no Tabi (Japan) -- runs invalid commands that break system clipping coordinates and abuses processing power
 
     // These need improved overall system timings. All of them result in FMVs being clipped.
@@ -148,6 +142,7 @@ static const std::unordered_map<std::string_view, GameInfo> kGameInfosByCode = {
 
 static const std::unordered_map<XXH128Hash, GameInfo> kGameInfosByHash = {
     {MakeXXH128Hash(0xCFA7E24F43C986F7, 0x051DAF831876C5FD), {.flags = Cart_DRAM48Mbit}}, // Heart of Darkness (Japan) (Prototype)
+    {MakeXXH128Hash(0x1CA5BBEEDDE26CFB, 0x35022396BBABB48A), {.flags = Cart_DRAM8Mbit}},  // Real Bout Garou Densetsu Demo (Japan)
 };
 // clang-format on
 
